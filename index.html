@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bikester Barcode Labels</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style id="pagestyle"></style>
+<style>
+  :root { --bg:#f5f5f4; --card:#fff; --ink:#1c1917; --mute:#78716c; --line:#e7e5e4; --acc:#dc2626; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:12px 16px; background:var(--ink); color:#fff; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:16px; margin:0; }
+  header small { color:#d6d3d1; }
+  nav button { background:none; border:0; color:#d6d3d1; padding:6px 10px; cursor:pointer; font:inherit; border-radius:6px; }
+  nav button[aria-selected=true] { background:#fff; color:var(--ink); }
+  main { padding:16px; max-width:1100px; margin:auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  h2 { font-size:15px; margin:0 0 12px; }
+  label { display:inline-flex; flex-direction:column; gap:2px; font-size:12px; color:var(--mute); margin:0 10px 10px 0; }
+  input, select, button { font:inherit; }
+  input[type=number] { width:70px; }
+  input, select { padding:6px 8px; border:1px solid var(--line); border-radius:6px; color:var(--ink); }
+  .btn { background:var(--acc); color:#fff; border:0; padding:8px 14px; border-radius:6px; cursor:pointer; }
+  .btn.ghost { background:#fff; color:var(--ink); border:1px solid var(--line); }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th, td { text-align:left; padding:6px; border-bottom:1px solid var(--line); }
+  td input[type=number] { width:58px; padding:4px; }
+  td input[type=text] { width:110px; padding:4px; }
+  .scroll { overflow-x:auto; }
+  .muted { color:var(--mute); font-size:12px; }
+  .bad { color:var(--acc); }
+  .stage { background:repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0/16px 16px; padding:16px; overflow:auto; border-radius:8px; }
+  .stage .label { outline:1px dashed #999; background:#fff; transform-origin:0 0; }
+  .stage .el { cursor:move; outline:1px dotted transparent; }
+  .stage .el:hover { outline-color:#3b82f6; }
+  /* the label itself, in real mm, shared by preview and print */
+  .label { position:relative; overflow:hidden; font-family:Arial, Helvetica, sans-serif; color:#000; }
+  .el { position:absolute; overflow:hidden; line-height:1.1; white-space:nowrap; }
+  .el.wrap { white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .el svg { display:block; }
+  #print { display:none; }
+  @media print {
+    body { background:#fff; }
+    header, main { display:none !important; }
+    #print { display:block; }
+    .page { display:flex; break-after:page; overflow:hidden; }
+    .page:last-child { break-after:auto; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Bikester Barcode Labels</h1>
+  <nav role="tablist">
+    <button role="tab" data-tab="print" aria-selected="true">Print</button>
+    <button role="tab" data-tab="design" aria-selected="false">Label designer</button>
+    <button role="tab" data-tab="master" aria-selected="false">SKU master</button>
+  </nav>
+  <small id="masterInfo"></small>
+</header>
+
+<main>
+  <section data-panel="print">
+    <div class="card">
+      <h2>Print one SKU</h2>
+      <div class="row">
+        <label style="flex:1;min-width:260px">SKU or item name
+          <input id="q" list="qlist" placeholder="Type SKU or item name…" autocomplete="off">
+          <datalist id="qlist"></datalist>
+        </label>
+        <label>Quantity <input id="qty" type="number" min="1" value="1"></label>
+        <button class="btn ghost" id="addOne">Add to queue</button>
+      </div>
+      <div id="picked" class="muted"></div>
+    </div>
+    <div class="card">
+      <h2>Or upload an Excel file</h2>
+      <p class="muted">Columns: <b>SKU</b> and <b>Qty</b> (or Quantity). Prices come from the SKU master.</p>
+      <input type="file" id="bulk" accept=".xlsx,.xls,.csv">
+    </div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between"><h2 style="margin:0">Print queue</h2>
+        <div><button class="btn ghost" id="clearQ">Clear</button> <button class="btn" id="printBtn">Print labels</button></div></div>
+      <div class="scroll"><table><thead><tr><th>SKU</th><th>Item</th><th>VendorMRP</th><th>MRP</th><th>Qty</th><th></th></tr></thead><tbody id="queue"></tbody></table></div>
+      <p id="qsum" class="muted"></p>
+    </div>
+  </section>
+
+  <section data-panel="design" hidden>
+    <div class="card">
+      <h2>Label size</h2>
+      <div class="row" id="sizeForm"></div>
+      <p class="muted">Set the printer driver's paper size to the same width × height. Use the offsets if the print comes out shifted.</p>
+    </div>
+    <div class="card">
+      <h2>Preview <span class="muted">(drag fields to move them; preview uses the selected or first SKU)</span></h2>
+      <div class="stage"><div id="stageInner"></div></div>
+    </div>
+    <div class="card">
+      <h2>Fields <span class="muted">(mm, font in pt)</span></h2>
+      <div class="scroll"><table><thead><tr><th>Show</th><th>Field</th><th>Prefix / text</th><th>X</th><th>Y</th><th>Width</th><th>Font / height</th><th>Bold</th><th>2 lines</th></tr></thead><tbody id="els"></tbody></table></div>
+      <div class="row" style="margin-top:12px"><button class="btn ghost" id="resetTpl">Reset to default</button><button class="btn ghost" id="testPrint">Test print (1 label)</button></div>
+    </div>
+  </section>
+
+  <section data-panel="master" hidden>
+    <div class="card">
+      <h2>Upload SKU master</h2>
+      <p class="muted">EasyEcom's Product attributes export (.xlsx or .csv), the same file Jarvis uses. Needs <b>SKU</b>, <b>ProductName</b>, <b>MRP</b> and <b>VendorMRP</b>. Saved in this browser only.</p>
+      <input type="file" id="masterFile" accept=".xlsx,.xls,.csv">
+      <p id="masterMsg"></p>
+    </div>
+  </section>
+</main>
+
+<div id="print"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const norm = (h) => String(h).toLowerCase().replace(/[^a-z0-9]/g, "");
+// EasyEcom exports prefix values with ` to keep Excel from reformatting them
+const clean = (v) => String(v ?? "").replace(/^[\s`]+|[\s`]+$/g, "");
+const num = (v) => { const n = parseFloat(String(v ?? "").replace(/[^0-9.]/g, "")); return isFinite(n) ? n : 0; };
+const inr = (n) => n ? n.toLocaleString("en-IN", { maximumFractionDigits: 2 }) : "";
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } };
+
+// ---- SKU master ----
+// Header aliases; EasyEcom names first. shortcut: matches headers by name, add a column picker if other exports are used.
+const COLS = { sku: ["sku"], name: ["productname", "itemname", "name"], mrp: ["mrp", "sellingprice"], vmrp: ["vendormrp"], brand: ["brand"], size: ["size"], color: ["color", "colour"], ean: ["eanupc", "ean", "barcode"] };
+function pickCols(headers) {
+  const n = headers.map(norm), out = {};
+  for (const [k, al] of Object.entries(COLS)) { const i = al.map((a) => n.indexOf(a)).find((i) => i >= 0); if (i !== undefined) out[k] = headers[i]; }
+  return out;
+}
+function parseMaster(rows) {
+  if (!rows.length) throw new Error("The file has no rows.");
+  const c = pickCols(Object.keys(rows[0]));
+  const missing = ["sku", "name", "mrp", "vmrp"].filter((k) => !c[k]);
+  if (missing.length) throw new Error("Missing column(s): " + missing.map((k) => ({ sku: "SKU", name: "ProductName", mrp: "MRP", vmrp: "VendorMRP" })[k]).join(", "));
+  const map = new Map();
+  for (const r of rows) {
+    const sku = clean(r[c.sku]);
+    if (!sku) continue;
+    const g = (k) => c[k] ? clean(r[c[k]]) : "";
+    map.set(sku.toUpperCase(), { sku, name: g("name"), mrp: num(r[c.mrp]), vmrp: num(r[c.vmrp]), brand: g("brand"), size: g("size"), color: g("color"), ean: g("ean") });
+  }
+  return [...map.values()];
+}
+function parseQty(rows) {
+  if (!rows.length) return { ok: [], bad: ["The file has no rows."] };
+  const n = Object.keys(rows[0]), sk = n.find((h) => norm(h) === "sku"), qk = n.find((h) => ["qty", "quantity"].includes(norm(h)));
+  if (!sk || !qk) return { ok: [], bad: ["Need columns SKU and Qty."] };
+  const ok = [], bad = [];
+  rows.forEach((r, i) => {
+    const sku = clean(r[sk]), qty = Math.floor(num(r[qk]));
+    if (!sku && !qty) return;
+    const it = bySku.get(sku.toUpperCase());
+    if (!it) bad.push(`Row ${i + 2}: SKU "${sku}" is not in the master`);
+    else if (qty < 1) bad.push(`Row ${i + 2}: ${sku} has no quantity`);
+    else ok.push({ sku: it.sku, qty });
+  });
+  return { ok, bad };
+}
+const readSheet = async (file) => { const wb = XLSX.read(await file.arrayBuffer()); return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "", raw: false }); };
+
+let master = load("bb.master", null), bySku = new Map();
+function setMaster(m) {
+  master = m; bySku = new Map((m?.items || []).map((it) => [it.sku.toUpperCase(), it]));
+  $("#masterInfo").textContent = m ? `${m.items.length.toLocaleString("en-IN")} SKUs · master from ${new Date(m.at).toLocaleString("en-IN")}` : "No SKU master yet. Upload it on the SKU master tab.";
+}
+setMaster(master);
+$("#masterFile").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  const msg = $("#masterMsg");
+  try {
+    const items = parseMaster(await readSheet(f));
+    const m = { at: Date.now(), file: f.name, items };
+    setMaster(m);
+    msg.className = ""; msg.textContent = `Loaded ${items.length.toLocaleString("en-IN")} SKUs from ${f.name}.` + (save("bb.master", m) ? "" : " Too big to save in this browser, so you will need to upload it again after a reload.");
+    renderQueue(); renderDesign();
+  } catch (err) { msg.className = "bad"; msg.textContent = err.message; }
+  e.target.value = "";
+};
+
+// ---- Label template ----
+const FIELDS = { barcode: "Barcode (SKU)", sku: "SKU", name: "Item name", brand: "Brand", size: "Size", color: "Color", mrp: "MRP (selling price)", vmrp: "VendorMRP", text: "Fixed text" };
+const DEFAULT_TPL = { w: 50, h: 25, across: 1, gap: 2, offX: 0, offY: 0, els: [
+  { k: "barcode", on: true, x: 2, y: 1.5, w: 46, h: 9 },
+  { k: "sku", on: true, x: 2, y: 11, w: 46, fs: 8, bold: true },
+  { k: "name", on: true, x: 2, y: 14.5, w: 46, fs: 6.5, wrap: true },
+  { k: "mrp", on: true, x: 2, y: 20.5, w: 24, fs: 9, bold: true, pre: "MRP ₹" },
+  { k: "vmrp", on: false, x: 26, y: 20.5, w: 22, fs: 7, pre: "₹" },
+  { k: "size", on: false, x: 30, y: 20.5, w: 18, fs: 7, pre: "Size: " },
+  { k: "color", on: false, x: 30, y: 17.5, w: 18, fs: 7, pre: "" },
+  { k: "brand", on: false, x: 2, y: 17.5, w: 24, fs: 7, pre: "" },
+  { k: "text", on: false, x: 2, y: 23, w: 46, fs: 5, pre: "Bikester Global" },
+] };
+let tpl = load("bb.tpl", structuredClone(DEFAULT_TPL));
+const saveTpl = () => save("bb.tpl", tpl);
+
+function value(el, it) {
+  if (el.k === "text") return el.pre || "";
+  const v = el.k === "mrp" || el.k === "vmrp" ? inr(it[el.k]) : it[el.k];
+  return v ? (el.pre || "") + v : "";
+}
+function labelHtml(it, design) {
+  const els = tpl.els.map((el, i) => {
+    if (!el.on) return "";
+    const pos = `left:${el.x}mm;top:${el.y}mm;width:${el.w}mm;`;
+    const d = design ? ` data-i="${i}"` : "";
+    if (el.k === "barcode") return `<div class="el"${d} style="${pos}height:${el.h}mm"><svg data-v="${esc(it.sku)}" data-w="${el.w}" data-h="${el.h}"></svg></div>`;
+    const t = value(el, it);
+    return t || design ? `<div class="el${el.wrap ? " wrap" : ""}"${d} style="${pos}font-size:${el.fs}pt;font-weight:${el.bold ? 700 : 400}">${esc(t || FIELDS[el.k])}</div>` : "";
+  }).join("");
+  return `<div class="label" style="width:${tpl.w}mm;height:${tpl.h}mm">${els}</div>`;
+}
+function drawBarcodes(root) {
+  root.querySelectorAll("svg[data-v]").forEach((s) => {
+    try {
+      JsBarcode(s, s.dataset.v, { format: "CODE128", displayValue: false, margin: 0, width: 2, height: 100 });
+      // stretch to the exact mm box; uniform horizontal scaling keeps bar ratios intact
+      s.setAttribute("width", s.dataset.w + "mm"); s.setAttribute("height", s.dataset.h + "mm"); s.setAttribute("preserveAspectRatio", "none");
+    } catch { s.outerHTML = `<b style="color:red;font-size:7pt">Bad barcode</b>`; }
+  });
+}
+
+// ---- Designer ----
+const SCALE = 4; // preview px per CSS px
+const sample = () => queue[0] && bySku.get(queue[0].sku.toUpperCase()) || picked || master?.items[0] || { sku: "BG-SAMPLE-001", name: "Sample Helmet Full Face Matt Black", mrp: 4999, vmrp: 4500, brand: "Brand", size: "L", color: "Black" };
+function renderDesign() {
+  $("#sizeForm").innerHTML = [["w", "Width (mm)"], ["h", "Height (mm)"], ["across", "Labels across"], ["gap", "Gap across (mm)"], ["offX", "Offset X (mm)"], ["offY", "Offset Y (mm)"]]
+    .map(([k, l]) => `<label>${l}<input type="number" step="${k === "across" ? 1 : 0.5}" data-s="${k}" value="${tpl[k]}"></label>`).join("")
+    + `<label>Rotate for printer<select data-s="rot">${[[0, "None"], [90, "90° (clockwise)"], [270, "90° (anti-clockwise)"]].map(([v, l]) => `<option value="${v}" ${(tpl.rot || 0) === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
+  $("#els").innerHTML = tpl.els.map((el, i) => `<tr data-i="${i}">
+    <td><input type="checkbox" data-f="on" ${el.on ? "checked" : ""} aria-label="Show ${FIELDS[el.k]}"></td><td>${FIELDS[el.k]}</td>
+    <td>${el.k === "barcode" ? "" : `<input type="text" data-f="pre" value="${esc(el.pre || "")}">`}</td>
+    ${["x", "y", "w"].map((f) => `<td><input type="number" step="0.5" data-f="${f}" value="${el[f]}"></td>`).join("")}
+    <td><input type="number" step="0.5" data-f="${el.k === "barcode" ? "h" : "fs"}" value="${el.k === "barcode" ? el.h : el.fs}"></td>
+    <td>${el.k === "barcode" ? "" : `<input type="checkbox" data-f="bold" ${el.bold ? "checked" : ""}>`}</td>
+    <td>${el.k === "barcode" ? "" : `<input type="checkbox" data-f="wrap" ${el.wrap ? "checked" : ""}>`}</td></tr>`).join("");
+  renderStage();
+}
+function renderStage() {
+  const st = $("#stageInner");
+  st.innerHTML = labelHtml(sample(), true);
+  st.firstChild.style.transform = `scale(${SCALE})`;
+  st.style.width = `calc(${tpl.w}mm * ${SCALE})`; st.style.height = `calc(${tpl.h}mm * ${SCALE})`;
+  drawBarcodes(st);
+}
+$("#sizeForm").oninput = (e) => { const k = e.target.dataset.s; if (!k) return; tpl[k] = k === "across" ? Math.max(1, Math.floor(num(e.target.value))) : parseFloat(e.target.value) || 0; saveTpl(); renderStage(); };
+$("#els").oninput = (e) => {
+  const f = e.target.dataset.f, el = tpl.els[e.target.closest("tr").dataset.i];
+  el[f] = e.target.type === "checkbox" ? e.target.checked : f === "pre" ? e.target.value : parseFloat(e.target.value) || 0;
+  saveTpl(); renderStage();
+};
+$("#stageInner").onpointerdown = (e) => {
+  const node = e.target.closest(".el[data-i]"); if (!node) return;
+  const el = tpl.els[node.dataset.i], mmPx = node.parentNode.getBoundingClientRect().width / tpl.w;
+  const sx = e.clientX, sy = e.clientY, ox = el.x, oy = el.y;
+  const move = (m) => {
+    el.x = Math.round((ox + (m.clientX - sx) / mmPx) * 2) / 2; el.y = Math.round((oy + (m.clientY - sy) / mmPx) * 2) / 2;
+    node.style.left = el.x + "mm"; node.style.top = el.y + "mm";
+  };
+  const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); saveTpl(); renderDesign(); };
+  addEventListener("pointermove", move); addEventListener("pointerup", up); e.preventDefault();
+};
+$("#resetTpl").onclick = () => { if (confirm("Reset the label design to the default?")) { tpl = structuredClone(DEFAULT_TPL); saveTpl(); renderDesign(); } };
+$("#testPrint").onclick = () => printLabels([sample()]);
+
+// ---- Print one / queue ----
+let queue = [], picked = null;
+function search(q) {
+  q = q.trim().toUpperCase(); if (!q || !master) return [];
+  const out = [];
+  for (const it of master.items) { if (it.sku.toUpperCase().includes(q) || it.name.toUpperCase().includes(q)) out.push(it); if (out.length >= 30) break; }
+  return out;
+}
+$("#q").oninput = (e) => {
+  const v = e.target.value, sku = v.split(" — ")[0];
+  picked = bySku.get(sku.trim().toUpperCase()) || null;
+  $("#qlist").innerHTML = picked ? "" : search(v).map((it) => `<option value="${esc(it.sku + " — " + it.name)}">`).join("");
+  $("#picked").innerHTML = picked ? `<b>${esc(picked.name)}</b> · VendorMRP ₹${inr(picked.vmrp) || "–"} · MRP ₹${inr(picked.mrp) || "–"}` : v.trim() && !master ? `<span class="bad">Upload the SKU master first.</span>` : "";
+};
+$("#q").onkeydown = (e) => { if (e.key === "Enter") $("#addOne").click(); };
+$("#addOne").onclick = () => {
+  const qty = Math.floor(num($("#qty").value));
+  if (!picked) { $("#picked").innerHTML = `<span class="bad">Pick a SKU from the list.</span>`; return; }
+  if (qty < 1) { $("#picked").innerHTML = `<span class="bad">Enter a quantity.</span>`; return; }
+  queue.push({ sku: picked.sku, qty }); $("#q").value = ""; $("#qty").value = 1; picked = null; $("#picked").textContent = ""; renderQueue(); $("#q").focus();
+};
+$("#bulk").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return; e.target.value = "";
+  if (!master) { alert("Upload the SKU master first."); return; }
+  const { ok, bad } = parseQty(await readSheet(f));
+  queue.push(...ok); renderQueue();
+  if (bad.length) alert(`Added ${ok.length} rows. Skipped ${bad.length}:\n\n` + bad.slice(0, 30).join("\n") + (bad.length > 30 ? `\n…and ${bad.length - 30} more` : ""));
+};
+function renderQueue() {
+  $("#queue").innerHTML = queue.map((q, i) => { const it = bySku.get(q.sku.toUpperCase()) || {};
+    return `<tr><td>${esc(q.sku)}</td><td>${esc(it.name)}</td><td>${inr(it.vmrp)}</td><td>${inr(it.mrp)}</td>
+      <td><input type="number" min="1" value="${q.qty}" data-q="${i}" aria-label="Quantity"></td><td><button class="btn ghost" data-del="${i}">Remove</button></td></tr>`; }).join("");
+  const n = queue.reduce((s, q) => s + q.qty, 0);
+  $("#qsum").textContent = queue.length ? `${queue.length} SKUs · ${n} labels` : "Nothing queued yet.";
+}
+$("#queue").oninput = (e) => { const i = e.target.dataset.q; if (i) { queue[i].qty = Math.max(1, Math.floor(num(e.target.value))); $("#qsum").textContent = `${queue.length} SKUs · ${queue.reduce((s, q) => s + q.qty, 0)} labels`; } };
+$("#queue").onclick = (e) => { const i = e.target.dataset.del; if (i) { queue.splice(i, 1); renderQueue(); } };
+$("#clearQ").onclick = () => { queue = []; renderQueue(); };
+$("#printBtn").onclick = () => {
+  const labels = queue.flatMap((q) => Array(q.qty).fill(bySku.get(q.sku.toUpperCase())).filter(Boolean));
+  if (!labels.length) return alert("The queue is empty.");
+  if (labels.length > 500 && !confirm(`Print ${labels.length} labels?`)) return;
+  printLabels(labels);
+};
+
+// One printed page = one row of labels across the roll.
+function printLabels(labels) {
+  const pw = tpl.w * tpl.across + tpl.gap * (tpl.across - 1), h = tpl.h;
+  // Chrome sends a wide page as landscape and some thermal drivers then turn it 90°; rotating sends a tall page with the label turned to match.
+  const rot = tpl.rot || 0, [sw, sh] = rot ? [h, pw] : [pw, h];
+  const turn = rot === 90 ? `translateX(${h}mm) rotate(90deg)` : rot === 270 ? `translateY(${pw}mm) rotate(-90deg)` : "none";
+  $("#pagestyle").textContent = `@page { size: ${sw}mm ${sh}mm; margin: 0; } @media print { .page { width:${sw}mm; height:${sh}mm; }
+    .lrow { display:flex; width:${pw}mm; height:${h}mm; gap:${tpl.gap}mm; transform-origin:0 0; transform:${turn}; padding:${Math.max(0, tpl.offY)}mm 0 0 ${Math.max(0, tpl.offX)}mm; margin:${Math.min(0, tpl.offY)}mm 0 0 ${Math.min(0, tpl.offX)}mm; } }`;
+  let html = "";
+  for (let i = 0; i < labels.length; i += tpl.across) html += `<div class="page"><div class="lrow">${labels.slice(i, i + tpl.across).map((it) => labelHtml(it)).join("")}</div></div>`;
+  const p = $("#print"); p.innerHTML = html; drawBarcodes(p);
+  setTimeout(() => window.print(), 50);
+}
+
+// ---- Tabs ----
+document.querySelector("nav").onclick = (e) => {
+  const t = e.target.dataset.tab; if (!t) return;
+  document.querySelectorAll("nav button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === t));
+  document.querySelectorAll("[data-panel]").forEach((p) => p.hidden = p.dataset.panel !== t);
+  if (t === "design") renderDesign();
+};
+renderQueue();
+if (!master) document.querySelector('[data-tab="master"]').click();
+
+// ---- Self-check (console) ----
+(() => {
+  const c = pickCols(["SKU", "ProductName", "MRP", "VendorMRP", "EAN|UPC"]);
+  console.assert(c.sku === "SKU" && c.name === "ProductName" && c.mrp === "MRP" && c.vmrp === "VendorMRP" && c.ean === "EAN|UPC", "pickCols");
+  const m = parseMaster([{ SKU: "`a1", ProductName: "`X", MRP: "`₹1,299.00", VendorMRP: "999" }, { SKU: "", ProductName: "skip" }]);
+  console.assert(m.length === 1 && m[0].sku === "a1" && m[0].name === "X" && m[0].mrp === 1299 && m[0].vmrp === 999, "parseMaster");
+  const keep = bySku; bySku = new Map([["A1", m[0]]]);
+  const r = parseQty([{ sku: "`A1", Quantity: "3" }, { sku: "zz", Quantity: 1 }, { sku: "a1", Quantity: 0 }]);
+  console.assert(r.ok.length === 1 && r.ok[0].qty === 3 && r.bad.length === 2, "parseQty");
+  bySku = keep;
+})();
+</script>
+</body>
+</html>
