@@ -55,7 +55,7 @@
 </head>
 <body>
 <header>
-  <h1>Bikester Barcode Labels <small style="font-weight:400;color:#a8a29e;font-size:11px">v3 · fit text</small></h1>
+  <h1>Bikester Barcode Labels <small style="font-weight:400;color:#a8a29e;font-size:11px">v4 · text fills its box</small></h1>
   <nav role="tablist">
     <button role="tab" data-tab="print" aria-selected="true">Print</button>
     <button role="tab" data-tab="design" aria-selected="false">Label designer</button>
@@ -119,7 +119,8 @@
     </div>
     <div class="card">
       <h2>Fields <span class="muted">(mm, font in pt)</span></h2>
-      <div class="scroll"><table><thead><tr><th>Show</th><th>Field</th><th>Prefix / text</th><th>X</th><th>Y</th><th>Width</th><th>Font / height</th><th>Bold</th><th>Max lines</th></tr></thead><tbody id="els"></tbody></table></div>
+      <p class="muted">Each text field is a box: its width × (max lines × font) tall. The text uses the biggest size that fits the box, so short names print big and long names shrink. Nothing is cut off.</p>
+      <div class="scroll"><table><thead><tr><th>Show</th><th>Field</th><th>Prefix / text</th><th>X</th><th>Y</th><th>Width</th><th>Font (pt) / height (mm)</th><th>Bold</th><th>Max lines</th></tr></thead><tbody id="els"></tbody></table></div>
       <div class="row" style="margin-top:12px"><button class="btn ghost" id="resetTpl">Reset fields to default layout</button><button class="btn ghost" id="testPrint">Test print (1 label)</button></div>
     </div>
   </section>
@@ -244,14 +245,15 @@ function wrapAll(ctx, t, w) {
   }
   return out;
 }
-// Shrink the font (in pt) until the whole text fits the field's width in its max lines: never cut text off.
+// A field is a box: its width × (max lines × font) tall. Text takes the biggest font (pt) that fits the box, so short
+// names grow and long ones shrink; nothing is ever cut off (below 3 pt it just keeps wrapping).
 const measure = document.createElement("canvas").getContext("2d");
 function fitText(t, el) {
-  const maxW = el.w * 72 / 25.4, max = Math.max(1, Math.floor(el.lines || 1));
-  for (let fs = el.fs; ; fs = Math.round((fs - 0.25) * 100) / 100) {
+  const maxW = el.w * 72 / 25.4, boxH = Math.max(1, Math.floor(el.lines || 1)) * el.fs * 1.1;
+  for (let fs = boxH / 1.1; ; fs = Math.round((fs - 0.25) * 100) / 100) {
     measure.font = `${el.bold ? 700 : 400} ${fs}px Arial, Helvetica, sans-serif`;
     const lines = wrapAll(measure, t, maxW);
-    if (fs <= 3 || lines.length <= max && lines.every((l) => measure.measureText(l).width <= maxW)) return { fs, lines };
+    if (fs <= 3 || lines.length * fs * 1.1 <= boxH + 0.01 && lines.every((l) => measure.measureText(l).width <= maxW)) return { fs, lines };
   }
 }
 function labelHtml(it, design) {
@@ -523,6 +525,8 @@ if (!master) document.querySelector('[data-tab="master"]').click();
   const long = "Axor Apex Venomous Full Face Helmet Matt Black Red Large Size With Extra Clear Visor And Pinlock Ready";
   const f = fitText(long, { w: 46, fs: 6, lines: 3 });
   console.assert(f.lines.length <= 3 && f.fs < 6 && f.lines.join(" ") === long, "fitText keeps every word");
+  const sh = fitText("Riding Gloves", { w: 46, fs: 6, lines: 3 }), one = fitText("MRP ₹699", { w: 24, fs: 8, lines: 1 });
+  console.assert(sh.fs > 6 && sh.lines.length * sh.fs <= 18.01 && one.fs === 8, "fitText grows short text, single line keeps its size");
 })();
 </script>
 </body>
