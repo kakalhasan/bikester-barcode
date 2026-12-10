@@ -41,8 +41,7 @@
   .stage .el:hover { outline-color:#3b82f6; }
   /* the label itself, in real mm, shared by preview and print */
   .label { position:relative; overflow:hidden; font-family:Arial, Helvetica, sans-serif; color:#000; }
-  .el { position:absolute; overflow:hidden; line-height:1.1; white-space:nowrap; }
-  .el.wrap { white-space:normal; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .el { position:absolute; line-height:1.1; white-space:nowrap; }
   .el svg { display:block; }
   #print { display:none; }
   @media print {
@@ -120,8 +119,8 @@
     </div>
     <div class="card">
       <h2>Fields <span class="muted">(mm, font in pt)</span></h2>
-      <div class="scroll"><table><thead><tr><th>Show</th><th>Field</th><th>Prefix / text</th><th>X</th><th>Y</th><th>Width</th><th>Font / height</th><th>Bold</th><th>2 lines</th></tr></thead><tbody id="els"></tbody></table></div>
-      <div class="row" style="margin-top:12px"><button class="btn ghost" id="resetTpl">Reset to default</button><button class="btn ghost" id="testPrint">Test print (1 label)</button></div>
+      <div class="scroll"><table><thead><tr><th>Show</th><th>Field</th><th>Prefix / text</th><th>X</th><th>Y</th><th>Width</th><th>Font / height</th><th>Bold</th><th>Max lines</th></tr></thead><tbody id="els"></tbody></table></div>
+      <div class="row" style="margin-top:12px"><button class="btn ghost" id="resetTpl">Reset fields to default layout</button><button class="btn ghost" id="testPrint">Test print (1 label)</button></div>
     </div>
   </section>
 
@@ -209,19 +208,22 @@ $("#masterFile").onchange = async (e) => {
 // ---- Label template ----
 const FIELDS = { barcode: "Barcode (SKU)", sku: "SKU", name: "Item name", brand: "Brand", size: "Size", color: "Color", mrp: "MRP (selling price)", vmrp: "VendorMRP", text: "Fixed text" };
 const DEFAULT_TPL = { w: 50, h: 25, across: 1, gap: 2, offX: 0, offY: 0, feedGap: 2, dir: 1, els: [
-  { k: "barcode", on: true, x: 2, y: 1.5, w: 46, h: 9 },
-  { k: "sku", on: true, x: 2, y: 11, w: 46, fs: 8, bold: true },
-  { k: "name", on: true, x: 2, y: 14.5, w: 46, fs: 6.5, wrap: true },
-  { k: "mrp", on: true, x: 2, y: 20.5, w: 24, fs: 9, bold: true, pre: "MRP ₹" },
-  { k: "vmrp", on: false, x: 26, y: 20.5, w: 22, fs: 7, pre: "₹" },
-  { k: "size", on: false, x: 30, y: 20.5, w: 18, fs: 7, pre: "Size: " },
-  { k: "color", on: false, x: 30, y: 17.5, w: 18, fs: 7, pre: "" },
-  { k: "brand", on: false, x: 2, y: 17.5, w: 24, fs: 7, pre: "" },
-  { k: "text", on: false, x: 2, y: 23, w: 46, fs: 5, pre: "Bikester Global" },
+  { k: "barcode", on: true, x: 2, y: 1.5, w: 40, h: 7 },
+  { k: "sku", on: true, x: 2, y: 9.2, w: 46, fs: 7, bold: true, lines: 1 },
+  { k: "name", on: true, x: 2, y: 12.2, w: 46, fs: 6, lines: 3 },
+  { k: "mrp", on: true, x: 2, y: 20, w: 24, fs: 8, bold: true, pre: "MRP ₹", lines: 1 },
+  { k: "vmrp", on: false, x: 26, y: 20, w: 22, fs: 6, pre: "₹", lines: 1 },
+  { k: "size", on: false, x: 30, y: 20, w: 18, fs: 6, pre: "Size: ", lines: 1 },
+  { k: "color", on: false, x: 30, y: 17, w: 18, fs: 6, pre: "", lines: 1 },
+  { k: "brand", on: false, x: 2, y: 17, w: 24, fs: 6, pre: "", lines: 1 },
+  { k: "text", on: false, x: 2, y: 22.8, w: 46, fs: 5, pre: "Bikester Global", lines: 1 },
 ] };
 // One saved setup per paper (size, rotation, layout); the old single design becomes the first one.
 const tpls = load("bb.tpls", null) || { [`${(load("bb.tpl", DEFAULT_TPL)).w}×${(load("bb.tpl", DEFAULT_TPL)).h} mm`]: load("bb.tpl", structuredClone(DEFAULT_TPL)) };
-for (const t of Object.values(tpls)) { t.feedGap ??= 2; t.dir ??= 1; } // setups saved before direct printing
+for (const t of Object.values(tpls)) { // setups saved before direct printing / max lines
+  t.feedGap ??= 2; t.dir ??= 1;
+  for (const el of t.els) if (el.k !== "barcode" && el.lines == null) { el.lines = el.wrap ? 2 : 1; delete el.wrap; }
+}
 let cur = tpls[load("bb.cur", "")] ? load("bb.cur", "") : Object.keys(tpls)[0], tpl = tpls[cur];
 const saveTpl = () => save("bb.tpls", tpls);
 function renderTplSel() { $("#tplSel").innerHTML = Object.keys(tpls).map((n) => `<option ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join(""); }
@@ -233,6 +235,25 @@ function value(el, it) {
   const v = el.k === "mrp" || el.k === "vmrp" ? inr(it[el.k]) : it[el.k];
   return v ? (el.pre || "") + v : "";
 }
+// Greedy word wrap with no line limit.
+function wrapAll(ctx, t, w) {
+  const out = [""];
+  for (const word of t.split(/\s+/)) {
+    const tryLine = out[out.length - 1] ? out[out.length - 1] + " " + word : word;
+    if (ctx.measureText(tryLine).width <= w || !out[out.length - 1]) out[out.length - 1] = tryLine; else out.push(word);
+  }
+  return out;
+}
+// Shrink the font (in pt) until the whole text fits the field's width in its max lines: never cut text off.
+const measure = document.createElement("canvas").getContext("2d");
+function fitText(t, el) {
+  const maxW = el.w * 72 / 25.4, max = Math.max(1, Math.floor(el.lines || 1));
+  for (let fs = el.fs; ; fs = Math.round((fs - 0.25) * 100) / 100) {
+    measure.font = `${el.bold ? 700 : 400} ${fs}px Arial, Helvetica, sans-serif`;
+    const lines = wrapAll(measure, t, maxW);
+    if (fs <= 3 || lines.length <= max && lines.every((l) => measure.measureText(l).width <= maxW)) return { fs, lines };
+  }
+}
 function labelHtml(it, design) {
   const els = tpl.els.map((el, i) => {
     if (!el.on) return "";
@@ -240,7 +261,9 @@ function labelHtml(it, design) {
     const d = design ? ` data-i="${i}"` : "";
     if (el.k === "barcode") return `<div class="el"${d} style="${pos}height:${el.h}mm"><svg data-v="${esc(it.sku)}" data-w="${el.w}" data-h="${el.h}"></svg></div>`;
     const t = value(el, it);
-    return t || design ? `<div class="el${el.wrap ? " wrap" : ""}"${d} style="${pos}font-size:${el.fs}pt;font-weight:${el.bold ? 700 : 400}">${esc(t || FIELDS[el.k])}</div>` : "";
+    if (!t && !design) return "";
+    const f = fitText(t || FIELDS[el.k], el);
+    return `<div class="el"${d} style="${pos}font-size:${f.fs}pt;font-weight:${el.bold ? 700 : 400}">${f.lines.map(esc).join("<br>")}</div>`;
   }).join("");
   return `<div class="label" style="width:${tpl.w}mm;height:${tpl.h}mm">${els}</div>`;
 }
@@ -271,7 +294,7 @@ function renderDesign() {
     ${["x", "y", "w"].map((f) => `<td><input type="number" step="0.5" data-f="${f}" value="${el[f]}"></td>`).join("")}
     <td><input type="number" step="0.5" data-f="${el.k === "barcode" ? "h" : "fs"}" value="${el.k === "barcode" ? el.h : el.fs}"></td>
     <td>${el.k === "barcode" ? "" : `<input type="checkbox" data-f="bold" ${el.bold ? "checked" : ""}>`}</td>
-    <td>${el.k === "barcode" ? "" : `<input type="checkbox" data-f="wrap" ${el.wrap ? "checked" : ""}>`}</td></tr>`).join("");
+    <td>${el.k === "barcode" ? "" : `<input type="number" min="1" max="6" step="1" data-f="lines" value="${el.lines || 1}">`}</td></tr>`).join("");
   renderStage();
 }
 function renderStage() {
@@ -298,7 +321,13 @@ $("#stageInner").onpointerdown = (e) => {
   const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); saveTpl(); renderDesign(); };
   addEventListener("pointermove", move); addEventListener("pointerup", up); e.preventDefault();
 };
-$("#resetTpl").onclick = () => { if (confirm("Reset the label design to the default?")) { tpl = tpls[cur] = structuredClone(DEFAULT_TPL); saveTpl(); renderDesign(); } };
+// Default fields scaled to this setup's size; size, gap, direction and offsets stay as they are.
+$("#resetTpl").onclick = () => {
+  if (!confirm("Put the fields back to the default layout for this label size?")) return;
+  const sx = tpl.w / DEFAULT_TPL.w, sy = tpl.h / DEFAULT_TPL.h, sf = Math.min(sx, sy), r = (n) => Math.round(n * 2) / 2;
+  tpl.els = DEFAULT_TPL.els.map((el) => ({ ...el, x: r(el.x * sx), w: r(el.w * sx), y: r(el.y * sy), ...(el.h ? { h: r(el.h * sy) } : {}), ...(el.fs ? { fs: Math.round(el.fs * sf * 4) / 4 } : {}) }));
+  saveTpl(); renderDesign();
+};
 $("#tplSel").onchange = (e) => useTpl(e.target.value);
 $("#newTpl").onclick = () => {
   const n = (prompt("Name for the new label, e.g. 38×25 helmets. Then change its size and layout:", `${tpl.w}×${tpl.h} mm`) || "").trim();
@@ -402,15 +431,6 @@ $("#pfind").onclick = async () => {
 };
 const qzDown = (err) => `Can't reach QZ Tray (${err?.message || err}). Install it from qz.io/download, start it, and click "Allow" when it asks.`;
 
-const wrapLines = (ctx, t, w, max) => {
-  const out = [""];
-  for (const word of t.split(/\s+/)) {
-    const tryLine = out[out.length - 1] ? out[out.length - 1] + " " + word : word;
-    if (ctx.measureText(tryLine).width <= w || !out[out.length - 1]) out[out.length - 1] = tryLine;
-    else if (out.length < max) out.push(word); else break;
-  }
-  return out;
-};
 function drawLabel(ctx, it, ox, oy, dpm) {
   for (const el of tpl.els) {
     if (!el.on) continue;
@@ -423,9 +443,9 @@ function drawLabel(ctx, it, ox, oy, dpm) {
       ctx.drawImage(c, x, y); continue;
     }
     const t = value(el, it); if (!t) continue;
-    const px = el.fs * direct.dpi / 72, lines = (ctx.font = `${el.bold ? 700 : 400} ${px}px Arial, Helvetica, sans-serif`, el.wrap ? wrapLines(ctx, t, w, 2) : [t]);
-    ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, px * 1.1 * lines.length + 2); ctx.clip();
-    lines.forEach((l, i) => ctx.fillText(l, x, y + i * px * 1.1)); ctx.restore();
+    const { fs, lines } = fitText(t, el), px = fs * direct.dpi / 72;
+    ctx.font = `${el.bold ? 700 : 400} ${px}px Arial, Helvetica, sans-serif`;
+    lines.forEach((l, i) => ctx.fillText(l, x, y + i * px * 1.1));
   }
 }
 // TSPL BITMAP: 1 bit per dot, rows padded to whole bytes, 0 = print (black).
@@ -500,6 +520,9 @@ if (!master) document.querySelector('[data-tab="master"]').click();
   console.assert(b.wB === 2 && b.bytes[0] === 0x7F && b.bytes[1] === 0x7F, "pack1bpp");
   const g = groupRows([{ sku: "A" }, { sku: "A" }, { sku: "A" }, { sku: "B" }], 1);
   console.assert(g.length === 2 && g[0].copies === 3 && g[1].copies === 1, "groupRows");
+  const long = "Axor Apex Venomous Full Face Helmet Matt Black Red Large Size With Extra Clear Visor And Pinlock Ready";
+  const f = fitText(long, { w: 46, fs: 6, lines: 3 });
+  console.assert(f.lines.length <= 3 && f.fs < 6 && f.lines.join(" ") === long, "fitText keeps every word");
 })();
 </script>
 </body>
