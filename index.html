@@ -6,10 +6,12 @@
 <title>Bikester Barcode Labels</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qz-tray@2.2.4/qz-tray.js"></script>
 <style id="pagestyle"></style>
 <style>
   :root { --bg:#f5f5f4; --card:#fff; --ink:#1c1917; --mute:#78716c; --line:#e7e5e4; --acc:#dc2626; }
   * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
   body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
   header { padding:12px 16px; background:var(--ink); color:#fff; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
   header h1 { font-size:16px; margin:0; }
@@ -67,6 +69,20 @@
 <main>
   <section data-panel="print">
     <div class="card">
+      <h2>Printer</h2>
+      <div class="row">
+        <label>Print using <select id="pmode">
+          <option value="direct">Direct to printer (QZ Tray)</option>
+          <option value="dialog">Chrome print dialog</option></select></label>
+        <span id="directOpts" class="row">
+          <label>Printer <select id="pname"></select></label>
+          <label>Printer DPI <select id="pdpi"><option>203</option><option>300</option></select></label>
+          <button class="btn ghost" id="pfind">Find printers</button>
+        </span>
+      </div>
+      <p id="pmsg" class="muted">Direct printing sends the label size with every print, so the printer's paper size setting doesn't matter. Needs QZ Tray installed and running on this PC (qz.io/download).</p>
+    </div>
+    <div class="card">
       <h2>Print one SKU</h2>
       <div class="row">
         <label style="flex:1;min-width:260px">SKU or item name
@@ -96,7 +112,7 @@
       <div class="row" style="justify-content:space-between"><h2 style="margin:0 0 12px">Label size <span class="muted">(saved as the label setup picked at the top)</span></h2>
         <div><button class="btn ghost" id="newTpl">New label (copy this one)…</button> <button class="btn ghost" id="delTpl">Delete this label</button></div></div>
       <div class="row" id="sizeForm"></div>
-      <p class="muted">Set the printer driver's paper size to the same width × height. Use the offsets if the print comes out shifted.</p>
+      <p class="muted">Measure the label: width across the roll, height along it, and the gap between labels down the roll. Direct printing sends these with every print. Use the offsets if the print comes out shifted.</p>
     </div>
     <div class="card">
       <h2>Preview <span class="muted">(drag fields to move them; preview uses the selected or first SKU)</span></h2>
@@ -192,7 +208,7 @@ $("#masterFile").onchange = async (e) => {
 
 // ---- Label template ----
 const FIELDS = { barcode: "Barcode (SKU)", sku: "SKU", name: "Item name", brand: "Brand", size: "Size", color: "Color", mrp: "MRP (selling price)", vmrp: "VendorMRP", text: "Fixed text" };
-const DEFAULT_TPL = { w: 50, h: 25, across: 1, gap: 2, offX: 0, offY: 0, els: [
+const DEFAULT_TPL = { w: 50, h: 25, across: 1, gap: 2, offX: 0, offY: 0, feedGap: 2, dir: 1, els: [
   { k: "barcode", on: true, x: 2, y: 1.5, w: 46, h: 9 },
   { k: "sku", on: true, x: 2, y: 11, w: 46, fs: 8, bold: true },
   { k: "name", on: true, x: 2, y: 14.5, w: 46, fs: 6.5, wrap: true },
@@ -205,6 +221,7 @@ const DEFAULT_TPL = { w: 50, h: 25, across: 1, gap: 2, offX: 0, offY: 0, els: [
 ] };
 // One saved setup per paper (size, rotation, layout); the old single design becomes the first one.
 const tpls = load("bb.tpls", null) || { [`${(load("bb.tpl", DEFAULT_TPL)).w}×${(load("bb.tpl", DEFAULT_TPL)).h} mm`]: load("bb.tpl", structuredClone(DEFAULT_TPL)) };
+for (const t of Object.values(tpls)) { t.feedGap ??= 2; t.dir ??= 1; } // setups saved before direct printing
 let cur = tpls[load("bb.cur", "")] ? load("bb.cur", "") : Object.keys(tpls)[0], tpl = tpls[cur];
 const saveTpl = () => save("bb.tpls", tpls);
 function renderTplSel() { $("#tplSel").innerHTML = Object.keys(tpls).map((n) => `<option ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join(""); }
@@ -232,7 +249,10 @@ function drawBarcodes(root) {
     try {
       JsBarcode(s, s.dataset.v, { format: "CODE128", displayValue: false, margin: 0, width: 2, height: 100 });
       // stretch to the exact mm box; uniform horizontal scaling keeps bar ratios intact
-      s.setAttribute("width", s.dataset.w + "mm"); s.setAttribute("height", s.dataset.h + "mm"); s.setAttribute("preserveAspectRatio", "none");
+      // direct printing snaps bars to whole dots, so show the width it will really print at
+      const mods = parseFloat(s.getAttribute("width")) / 2, dpm = direct.dpi / 25.4;
+      const w = direct.mode === "direct" ? Math.max(1, Math.floor(s.dataset.w * dpm / mods)) * mods / dpm : s.dataset.w;
+      s.setAttribute("width", w + "mm"); s.setAttribute("height", s.dataset.h + "mm"); s.setAttribute("preserveAspectRatio", "none");
     } catch { s.outerHTML = `<b style="color:red;font-size:7pt">Bad barcode</b>`; }
   });
 }
@@ -241,9 +261,10 @@ function drawBarcodes(root) {
 const SCALE = 4; // preview px per CSS px
 const sample = () => queue[0] && bySku.get(queue[0].sku.toUpperCase()) || picked || master?.items[0] || { sku: "BG-SAMPLE-001", name: "Sample Helmet Full Face Matt Black", mrp: 4999, vmrp: 4500, brand: "Brand", size: "L", color: "Black" };
 function renderDesign() {
-  $("#sizeForm").innerHTML = [["w", "Width (mm)"], ["h", "Height (mm)"], ["across", "Labels across"], ["gap", "Gap across (mm)"], ["offX", "Offset X (mm)"], ["offY", "Offset Y (mm)"]]
+  $("#sizeForm").innerHTML = [["w", "Width (mm)"], ["h", "Height (mm)"], ["across", "Labels across"], ["gap", "Gap across (mm)"], ["feedGap", "Gap down the roll (mm)"], ["offX", "Offset X (mm)"], ["offY", "Offset Y (mm)"]]
     .map(([k, l]) => `<label>${l}<input type="number" step="${k === "across" ? 1 : 0.5}" data-s="${k}" value="${tpl[k]}"></label>`).join("")
-    + `<label>Rotate for printer<select data-s="rot">${[[0, "None"], [90, "90° (clockwise)"], [270, "90° (anti-clockwise)"]].map(([v, l]) => `<option value="${v}" ${(tpl.rot || 0) === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
+    + `<label>Direct print direction<select data-s="dir">${[[1, "Normal"], [0, "Upside down"]].map(([v, l]) => `<option value="${v}" ${tpl.dir === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>`
+    + `<label>Rotate (Chrome dialog only)<select data-s="rot">${[[0, "None"], [90, "90° (clockwise)"], [270, "90° (anti-clockwise)"]].map(([v, l]) => `<option value="${v}" ${(tpl.rot || 0) === v ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
   $("#els").innerHTML = tpl.els.map((el, i) => `<tr data-i="${i}">
     <td><input type="checkbox" data-f="on" ${el.on ? "checked" : ""} aria-label="Show ${FIELDS[el.k]}"></td><td>${FIELDS[el.k]}</td>
     <td>${el.k === "barcode" ? "" : `<input type="text" data-f="pre" value="${esc(el.pre || "")}">`}</td>
@@ -337,8 +358,10 @@ $("#printBtn").onclick = () => {
   printLabels(labels);
 };
 
+function printLabels(labels) { return direct.mode === "direct" ? printDirect(labels) : printDialog(labels); }
+
 // One printed page = one row of labels across the roll.
-function printLabels(labels) {
+function printDialog(labels) {
   const pw = tpl.w * tpl.across + tpl.gap * (tpl.across - 1), h = tpl.h;
   // Chrome sends a wide page as landscape and some thermal drivers then turn it 90°; rotating sends a tall page with the label turned to match.
   const rot = tpl.rot || 0, [sw, sh] = rot ? [h, pw] : [pw, h];
@@ -350,6 +373,107 @@ function printLabels(labels) {
   const p = $("#print"); p.innerHTML = html; drawBarcodes(p);
   setTimeout(() => window.print(), 50);
 }
+
+// ---- Direct printing: TSPL through QZ Tray ----
+// The label is drawn as one bitmap and wrapped in TSPL (iDPRT, TSC), which carries the size and gap itself.
+const direct = load("bb.direct", { mode: "direct", printer: "", dpi: 203 });
+const saveDirect = () => save("bb.direct", direct);
+qz.security.setCertificatePromise((resolve) => resolve()); // unsigned: QZ Tray asks once to allow this site
+qz.security.setSignaturePromise(() => (resolve) => resolve());
+const qzUp = async () => { if (!qz.websocket.isActive()) await qz.websocket.connect({ retries: 1, delay: 1 }); };
+const pmsg = (t, bad) => { $("#pmsg").className = bad ? "bad" : "muted"; $("#pmsg").textContent = t; };
+function renderDirect() {
+  $("#pmode").value = direct.mode; $("#pdpi").value = direct.dpi; $("#directOpts").hidden = direct.mode !== "direct";
+  if (!$("#pname").options.length || direct.printer && ![...$("#pname").options].some((o) => o.value === direct.printer))
+    $("#pname").innerHTML = direct.printer ? `<option>${esc(direct.printer)}</option>` : `<option value="">Click "Find printers"</option>`;
+  $("#pname").value = direct.printer;
+}
+$("#pmode").onchange = (e) => { direct.mode = e.target.value; saveDirect(); renderDirect(); };
+$("#pdpi").onchange = (e) => { direct.dpi = +e.target.value; saveDirect(); };
+$("#pname").onchange = (e) => { direct.printer = e.target.value; saveDirect(); };
+$("#pfind").onclick = async () => {
+  try {
+    await qzUp();
+    const list = await qz.printers.find();
+    if (!list.includes(direct.printer)) direct.printer = list.find((n) => /idprt|tsc|label|barcode/i.test(n)) || list[0] || "";
+    $("#pname").innerHTML = list.map((n) => `<option>${esc(n)}</option>`).join(""); saveDirect(); renderDirect();
+    pmsg(`Found ${list.length} printers. Pick the label printer; any copy of it works.`);
+  } catch (err) { pmsg(qzDown(err), true); }
+};
+const qzDown = (err) => `Can't reach QZ Tray (${err?.message || err}). Install it from qz.io/download, start it, and click "Allow" when it asks.`;
+
+const wrapLines = (ctx, t, w, max) => {
+  const out = [""];
+  for (const word of t.split(/\s+/)) {
+    const tryLine = out[out.length - 1] ? out[out.length - 1] + " " + word : word;
+    if (ctx.measureText(tryLine).width <= w || !out[out.length - 1]) out[out.length - 1] = tryLine;
+    else if (out.length < max) out.push(word); else break;
+  }
+  return out;
+};
+function drawLabel(ctx, it, ox, oy, dpm) {
+  for (const el of tpl.els) {
+    if (!el.on) continue;
+    const x = Math.round(ox + el.x * dpm), y = Math.round(oy + el.y * dpm), w = el.w * dpm;
+    if (el.k === "barcode") {
+      // whole printer dots per bar, so the scanner sees exact bar widths (stretching would blur them)
+      const c = document.createElement("canvas"), o = { format: "CODE128", displayValue: false, margin: 0, height: 1, width: 1 };
+      try { JsBarcode(c, it.sku, o); JsBarcode(c, it.sku, { ...o, width: Math.max(1, Math.floor(w / c.width)), height: Math.round(el.h * dpm) }); }
+      catch { ctx.font = `700 ${Math.round(dpm * 3)}px Arial`; ctx.fillText("Bad barcode", x, y); continue; }
+      ctx.drawImage(c, x, y); continue;
+    }
+    const t = value(el, it); if (!t) continue;
+    const px = el.fs * direct.dpi / 72, lines = (ctx.font = `${el.bold ? 700 : 400} ${px}px Arial, Helvetica, sans-serif`, el.wrap ? wrapLines(ctx, t, w, 2) : [t]);
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, px * 1.1 * lines.length + 2); ctx.clip();
+    lines.forEach((l, i) => ctx.fillText(l, x, y + i * px * 1.1)); ctx.restore();
+  }
+}
+// TSPL BITMAP: 1 bit per dot, rows padded to whole bytes, 0 = print (black).
+function pack1bpp(rgba, W, H) {
+  const wB = Math.ceil(W / 8), out = new Uint8Array(wB * H).fill(255);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4;
+    if (rgba[i + 3] > 127 && rgba[i] * 0.3 + rgba[i + 1] * 0.59 + rgba[i + 2] * 0.11 < 128) out[y * wB + (x >> 3)] &= ~(0x80 >> (x & 7));
+  }
+  return { wB, bytes: out };
+}
+// Consecutive identical rows become one bitmap printed N times.
+function groupRows(labels, across) {
+  const rows = [];
+  for (let i = 0; i < labels.length; i += across) {
+    const items = labels.slice(i, i + across), key = items.map((it) => it.sku).join("\n"), last = rows[rows.length - 1];
+    if (last?.key === key) last.copies++; else rows.push({ key, items, copies: 1 });
+  }
+  return rows;
+}
+function tsplJob(labels) {
+  const dpm = direct.dpi / 25.4, pw = tpl.w * tpl.across + tpl.gap * (tpl.across - 1);
+  const W = Math.round(pw * dpm), H = Math.round(tpl.h * dpm), enc = new TextEncoder(), parts = [];
+  parts.push(enc.encode(`SIZE ${pw} mm,${tpl.h} mm\r\nGAP ${tpl.feedGap} mm,0 mm\r\nDIRECTION ${tpl.dir}\r\nREFERENCE 0,0\r\n`));
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const ctx = cv.getContext("2d", { willReadFrequently: true });
+  for (const row of groupRows(labels, tpl.across)) {
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, W, H); ctx.fillStyle = "#000"; ctx.textBaseline = "top";
+    row.items.forEach((it, i) => drawLabel(ctx, it, (tpl.offX + i * (tpl.w + tpl.gap)) * dpm, tpl.offY * dpm, dpm));
+    const { wB, bytes } = pack1bpp(ctx.getImageData(0, 0, W, H).data, W, H);
+    parts.push(enc.encode(`CLS\r\nBITMAP 0,0,${wB},${H},0,`), bytes, enc.encode(`\r\nPRINT ${row.copies}\r\n`));
+  }
+  const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  parts.reduce((o, p) => (all.set(p, o), o + p.length), 0);
+  return all;
+}
+const toB64 = (u8) => { let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
+async function printDirect(labels) {
+  if (!direct.printer) { document.querySelector('[data-tab="print"]').click(); return pmsg('Click "Find printers" and pick the label printer first.', true); }
+  try {
+    await qzUp();
+    await qz.print(qz.configs.create(direct.printer), [{ type: "raw", format: "command", flavor: "base64", data: toB64(tsplJob(labels)) }]);
+    pmsg(`Sent ${labels.length} label${labels.length > 1 ? "s" : ""} to ${direct.printer}.`);
+  } catch (err) {
+    if (confirm(qzDown(err) + "\n\nPrint with Chrome's print dialog instead?")) printDialog(labels);
+  }
+}
+renderDirect();
 
 // ---- Tabs ----
 document.querySelector("nav").onclick = (e) => {
@@ -371,6 +495,11 @@ if (!master) document.querySelector('[data-tab="master"]').click();
   const r = parseQty([{ sku: "`A1", Quantity: "3" }, { sku: "zz", Quantity: 1 }, { sku: "a1", Quantity: 0 }]);
   console.assert(r.ok.length === 1 && r.ok[0].qty === 3 && r.bad.length === 2, "parseQty");
   bySku = keep;
+  const px = new Uint8ClampedArray(9 * 4).fill(255); px.set([0, 0, 0, 255], 0); px.set([0, 0, 0, 255], 8 * 4);
+  const b = pack1bpp(px, 9, 1);
+  console.assert(b.wB === 2 && b.bytes[0] === 0x7F && b.bytes[1] === 0x7F, "pack1bpp");
+  const g = groupRows([{ sku: "A" }, { sku: "A" }, { sku: "A" }, { sku: "B" }], 1);
+  console.assert(g.length === 2 && g[0].copies === 3 && g[1].copies === 1, "groupRows");
 })();
 </script>
 </body>
