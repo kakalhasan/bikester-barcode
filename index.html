@@ -55,7 +55,7 @@
 </head>
 <body>
 <header>
-  <h1>Bikester Barcode Labels <small style="font-weight:400;color:#a8a29e;font-size:11px">v4 · text fills its box</small></h1>
+  <h1>Bikester Barcode Labels <small style="font-weight:400;color:#a8a29e;font-size:11px">v5 · new default layout</small></h1>
   <nav role="tablist">
     <button role="tab" data-tab="print" aria-selected="true">Print</button>
     <button role="tab" data-tab="design" aria-selected="false">Label designer</button>
@@ -210,10 +210,10 @@ $("#masterFile").onchange = async (e) => {
 const FIELDS = { barcode: "Barcode (SKU)", sku: "SKU", name: "Item name", brand: "Brand", size: "Size", color: "Color", mrp: "MRP (selling price)", vmrp: "VendorMRP", text: "Fixed text" };
 const DEFAULT_TPL = { w: 50, h: 25, across: 1, gap: 2, offX: 0, offY: 0, feedGap: 2, dir: 1, els: [
   { k: "barcode", on: true, x: 2, y: 1.5, w: 40, h: 7 },
-  { k: "sku", on: true, x: 2, y: 9.2, w: 46, fs: 7, bold: true, lines: 1 },
-  { k: "name", on: true, x: 2, y: 12.2, w: 46, fs: 6, lines: 3 },
-  { k: "mrp", on: true, x: 2, y: 20, w: 24, fs: 8, bold: true, pre: "MRP ₹", lines: 1 },
-  { k: "vmrp", on: false, x: 26, y: 20, w: 22, fs: 6, pre: "₹", lines: 1 },
+  { k: "sku", on: true, x: 2, y: 9, w: 46, fs: 10, pre: "SKU: ", lines: 1 },
+  { k: "name", on: true, x: 2, y: 13, w: 46, fs: 6, lines: 3 },
+  { k: "mrp", on: true, x: 24.5, y: 21, w: 24, fs: 8, bold: true, pre: "SP ₹", lines: 1 },
+  { k: "vmrp", on: true, x: 2, y: 21, w: 22, fs: 8, bold: true, pre: "MRP ₹", lines: 1 },
   { k: "size", on: false, x: 30, y: 20, w: 18, fs: 6, pre: "Size: ", lines: 1 },
   { k: "color", on: false, x: 30, y: 17, w: 18, fs: 6, pre: "", lines: 1 },
   { k: "brand", on: false, x: 2, y: 17, w: 24, fs: 6, pre: "", lines: 1 },
