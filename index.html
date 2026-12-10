@@ -60,6 +60,7 @@
     <button role="tab" data-tab="design" aria-selected="false">Label designer</button>
     <button role="tab" data-tab="master" aria-selected="false">SKU master</button>
   </nav>
+  <label style="flex-direction:row;align-items:center;gap:6px;margin:0;color:#d6d3d1;font-size:13px">Label <select id="tplSel" aria-label="Label setup"></select></label>
   <small id="masterInfo"></small>
 </header>
 
@@ -92,7 +93,8 @@
 
   <section data-panel="design" hidden>
     <div class="card">
-      <h2>Label size</h2>
+      <div class="row" style="justify-content:space-between"><h2 style="margin:0 0 12px">Label size <span class="muted">(saved as the label setup picked at the top)</span></h2>
+        <div><button class="btn ghost" id="newTpl">New label (copy this one)…</button> <button class="btn ghost" id="delTpl">Delete this label</button></div></div>
       <div class="row" id="sizeForm"></div>
       <p class="muted">Set the printer driver's paper size to the same width × height. Use the offsets if the print comes out shifted.</p>
     </div>
@@ -201,8 +203,13 @@ const DEFAULT_TPL = { w: 50, h: 25, across: 1, gap: 2, offX: 0, offY: 0, els: [
   { k: "brand", on: false, x: 2, y: 17.5, w: 24, fs: 7, pre: "" },
   { k: "text", on: false, x: 2, y: 23, w: 46, fs: 5, pre: "Bikester Global" },
 ] };
-let tpl = load("bb.tpl", structuredClone(DEFAULT_TPL));
-const saveTpl = () => save("bb.tpl", tpl);
+// One saved setup per paper (size, rotation, layout); the old single design becomes the first one.
+const tpls = load("bb.tpls", null) || { [`${(load("bb.tpl", DEFAULT_TPL)).w}×${(load("bb.tpl", DEFAULT_TPL)).h} mm`]: load("bb.tpl", structuredClone(DEFAULT_TPL)) };
+let cur = tpls[load("bb.cur", "")] ? load("bb.cur", "") : Object.keys(tpls)[0], tpl = tpls[cur];
+const saveTpl = () => save("bb.tpls", tpls);
+function renderTplSel() { $("#tplSel").innerHTML = Object.keys(tpls).map((n) => `<option ${n === cur ? "selected" : ""}>${esc(n)}</option>`).join(""); }
+function useTpl(n) { cur = n; tpl = tpls[n]; save("bb.cur", n); renderTplSel(); renderDesign(); }
+renderTplSel();
 
 function value(el, it) {
   if (el.k === "text") return el.pre || "";
@@ -270,7 +277,19 @@ $("#stageInner").onpointerdown = (e) => {
   const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); saveTpl(); renderDesign(); };
   addEventListener("pointermove", move); addEventListener("pointerup", up); e.preventDefault();
 };
-$("#resetTpl").onclick = () => { if (confirm("Reset the label design to the default?")) { tpl = structuredClone(DEFAULT_TPL); saveTpl(); renderDesign(); } };
+$("#resetTpl").onclick = () => { if (confirm("Reset the label design to the default?")) { tpl = tpls[cur] = structuredClone(DEFAULT_TPL); saveTpl(); renderDesign(); } };
+$("#tplSel").onchange = (e) => useTpl(e.target.value);
+$("#newTpl").onclick = () => {
+  const n = (prompt("Name for the new label, e.g. 38×25 helmets. Then change its size and layout:", `${tpl.w}×${tpl.h} mm`) || "").trim();
+  if (!n) return;
+  if (tpls[n] && !confirm(`"${n}" already exists. Replace it?`)) return;
+  tpls[n] = structuredClone(tpl); saveTpl(); useTpl(n);
+};
+$("#delTpl").onclick = () => {
+  if (Object.keys(tpls).length < 2) return alert("This is the only label setup. Save another one first.");
+  if (!confirm(`Delete the label setup "${cur}"?`)) return;
+  delete tpls[cur]; saveTpl(); useTpl(Object.keys(tpls)[0]);
+};
 $("#testPrint").onclick = () => printLabels([sample()]);
 
 // ---- Print one / queue ----
